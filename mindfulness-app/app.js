@@ -1422,6 +1422,9 @@
       '<div class="cartao"><h2>Relatório em PDF para o profissional</h2><label class="campo" for="pdf-nome">Nome no relatório (opcional, não fica guardado)</label><input type="text" id="pdf-nome">' +
       '<label class="marcar"><input type="checkbox" id="pdf-reg" checked> <span>Incluir os textos dos registros e diários</span></label>' +
       '<button class="btn largo" data-acao="pdf">Gerar o relatório em PDF</button></div>' +
+      '<div class="cartao"><h2>Diário de prática em planilha</h2><p class="mudo">Uma linha por prática, com data, duração, notas de desconforto e o que você escreveu no registro. Abre no Excel e no Google Planilhas.</p>' +
+      '<button class="btn alt largo" data-acao="diario-csv"' + (E.sessoes.length || E.registros.length ? '' : ' disabled') + '>Baixar o diário (CSV)</button>' +
+      (E.sessoes.length || E.registros.length ? '' : '<p class="mudo" style="margin-top:.5rem">Disponível depois da primeira prática.</p>') + '</div>' +
       cartaoEnviar() +
       '<div class="cartao"><h2>Cópia de segurança (arquivo JSON)</h2><button class="btn alt largo" data-acao="exportar">Exportar a cópia</button>' +
       '<label class="campo" for="importar">Importar uma cópia (substitui os dados atuais)</label><input type="file" id="importar" accept="application/json,.json" data-acao-mudar="importar"></div>' +
@@ -1436,6 +1439,42 @@
     if (location.hash === '' || location.hash === '#inicio') render();
     aviso('Cópia gerada. Guarde o arquivo fora do celular (Drive, iCloud ou e-mail).');
   }
+  /* Diário de prática em CSV: só lê E.sessoes e E.registros, não altera nada do que está guardado.
+     Separador ponto e vírgula e BOM, para o Excel em português abrir com acentos e colunas certas. */
+  function diarioCSV() {
+    var cel = function (v) {
+      if (v === null || v === undefined) return '';
+      var t = String(v).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+      return /[";]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    var hora = function (iso) { var d = new Date(iso); return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+    var textoRegistro = function (r) {
+      if (!r) return '';
+      var def = (semana(r.semana) || {}).registro;
+      var campos = def ? def.campos : Object.keys(r.campos || {}).map(function (k) { return { id: k, rotulo: k }; });
+      return campos.map(function (c) { var v = valorCampo(c, (r.campos || {})[c.id]); return v === '-' ? '' : c.rotulo + ': ' + v; }).filter(Boolean).join(' | ');
+    };
+    var cab = ['Data', 'Hora', 'Semana do programa', 'Semana do protocolo', 'Dia da semana de prática', 'Prática', 'Roteiro', 'Prática livre',
+      'Previsto (min)', 'Feito (min)', 'Desconforto antes (0-10)', 'Pico (0-10)', 'Desconforto depois (0-10)', 'Encerramento', 'Anotações', 'Registro do dia'];
+    var linhas = [], usados = {};
+    E.sessoes.slice().sort(function (a, b) { return a.data < b.data ? -1 : 1; }).forEach(function (x) {
+      var regs = E.registros.filter(function (r) { return r.sessao === x.id; });
+      regs.forEach(function (r) { usados[r.id] = 1; });
+      linhas.push([R.dataBR(x.data), hora(x.data), x.passagem >= 0 ? x.passagem + 1 : '', x.semana || '', x.dia || '', x.titulo || '', x.roteiro || '', x.livre ? 'sim' : 'não',
+        x.previsto_s ? (x.previsto_s / 60).toFixed(1).replace('.', ',') : '', (x.feito_s / 60 || 0).toFixed(1).replace('.', ','),
+        x.antes, x.pico, x.depois, x.encerramento || '', x.notas || '', regs.map(textoRegistro).join(' || ')]);
+    });
+    /* registros preenchidos sem sessão ligada (feitos pela aba Registros) também entram */
+    E.registros.filter(function (r) { return !usados[r.id]; }).forEach(function (r) {
+      linhas.push([R.dataBR(r.data), hora(r.data), r.passagem >= 0 ? r.passagem + 1 : '', r.semana || '', r.dia || '', 'Registro avulso', '', '', '', '', '', '', '', '', '', textoRegistro(r)]);
+    });
+    return '\uFEFF' + [cab].concat(linhas).map(function (l) { return l.map(cel).join(';'); }).join('\r\n') + '\r\n';
+  }
+  ACOES['diario-csv'] = function () {
+    baixar('mindfulness-ibe-diario-' + hoje() + '.csv', diarioCSV(), 'text/csv;charset=utf-8');
+    aviso('Diário baixado. Ele fica na pasta de downloads do aparelho.');
+  };
+
   function importar(arquivo) {
     var fr = new FileReader();
     fr.onload = function () {
