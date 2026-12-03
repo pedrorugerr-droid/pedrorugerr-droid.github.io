@@ -274,7 +274,7 @@
         var p = copia(p0);
         if (ga) {
           if (p.id === 'postura' && ga.postura) p.texto = ga.postura;
-          if (p.id === 'ancora') { p.nome = 'Âncora de hoje: ' + ga.nome.toLowerCase(); p.texto = ga.hoje + ' ' + ga.foco; p.ancora_aplicada = true; }
+          if (p.id === 'ancora') { p.nome = 'Âncora de hoje: ' + ga.nome.toLowerCase(); p.texto = ga.foco; p.ancora_aplicada = true; }
           if (p.id === 'sustentacao') p.texto = ga.sustentacao;
         }
         if (p.id === 'bloco' && op.escolha) {
