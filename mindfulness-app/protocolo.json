@@ -435,7 +435,7 @@
           "minutos": 18,
           "passos": [
             {"id": "chegada", "nome": "Chegada", "duracao_s": 120, "texto": "olhos abertos, sons do ambiente. Anote a nota de desconforto."},
-            {"id": "escaneamento", "nome": "Escaneamento gradual", "duracao_s": 300, "texto": "sempre de olhos abertos: dias 1 a 3, só as regiões de contato com o exterior: pés no chão, mãos, costas na cadeira; dias 4 a 6, acrescente pernas e braços. Tronco e rosto entram apenas se a nota estiver em 3 ou menos durante toda a prática. Se uma região incomodar, volte aos pés no chão.",
+            {"id": "escaneamento", "nome": "Escaneamento gradual", "duracao_s": 300, "texto": "sempre de olhos abertos: dias 1 a 3, só as regiões de contato com o exterior: pés no chão, mãos, costas na cadeira; dias 4 a 6, acrescente pernas e braços. Se uma região incomodar, volte aos pés no chão.",
               "por_dia": [
                 {"dias": [1, 2, 3], "texto": "sempre de olhos abertos: dias 1 a 3, só as regiões de contato com o exterior: pés no chão, mãos, costas na cadeira. Se uma região incomodar, volte aos pés no chão."},
                 {"dias": [4, 5, 6, 7], "texto": "sempre de olhos abertos: dias 4 a 6, acrescente pernas e braços. Se uma região incomodar, volte aos pés no chão."}

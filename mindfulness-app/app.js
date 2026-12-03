@@ -153,27 +153,192 @@
       o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.55);
     }
   };
+  /* Voz guiada (VOZ_GRAVADA): o app toca as falas gravadas pelo Pedro, listadas em audio/manifesto.json
+     (publicado pela Central de vídeos). Cada fala é uma lista de PARTES; a parte que tem gravação toca o MP3,
+     a que não tem usa a voz do aparelho. A gravação é achada pela chave do texto: chaveFala() precisa ficar
+     IGUAL à de C:\videos\tools\voz\falas_app.js (e à falas_lista.py). Se o texto do protocolo mudar, a chave
+     muda e aquela parte volta à voz do aparelho. Sem manifesto, tudo funciona como antes (só voz do aparelho). */
+  var VOZ_GRAVADA = 1;
+  function normalizarFala(t) {
+    return String(t || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[\s.!?…;:,"”')]+$/u, '');
+  }
+  function cyrb53(str) {
+    var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (var i = 0, ch; i < str.length; i++) {
+      ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+  }
+  function chaveFala(t) { return cyrb53(normalizarFala(t)); }
+  /* meio segundo de silêncio (WAV), tocado no toque que inicia a prática: no iPhone o elemento de áudio
+     só toca depois de um gesto, e fica liberado para as falas seguintes */
+  var SILENCIO = (function () {
+    try {
+      var n = 4000, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), i;
+      var esc = function (o, t) { for (i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+      esc(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); esc(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); esc(36, 'data'); v.setUint32(40, n * 2, true);
+      return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    } catch (e) { return ''; }
+  })();
   var Voz = {
-    disponivel: 'speechSynthesis' in window,
-    voz: null,
+    sintese: 'speechSynthesis' in window,
+    disponivel: 'speechSynthesis' in window, /* passa a ser true também quando há falas gravadas */
+    voz: null, mapa: null, nGravadas: 0, carregando: null, urls: {},
+    el: null, fila: [], atual: null, ger: 0, pausada: false, espera: null, limite: null,
     escolher: function () {
-      if (!Voz.disponivel) return;
+      if (!Voz.sintese) return;
       var vs = speechSynthesis.getVoices();
       Voz.voz = vs.filter(function (v) { return /^pt[-_]BR/i.test(v.lang); })[0] || vs.filter(function (v) { return /^pt/i.test(v.lang); })[0] || null;
     },
-    falar: function (t) {
-      if (!E.config.voz || !Voz.disponivel || !t) return;
+    /* lê audio/manifesto.json uma vez: mapa chave > arquivo. Aceita {falas: [...]}, uma lista, ou {arquivos: {chave: arquivo}}. */
+    carregar: function () {
+      if (Voz.carregando) return Voz.carregando;
+      Voz.carregando = fetch('audio/manifesto.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; })
+        .then(function (m) {
+          var mapa = {};
+          var lista = !m ? [] : Array.isArray(m) ? m : (Array.isArray(m.falas) ? m.falas : []);
+          lista.forEach(function (f) {
+            if (!f || !f.arquivo) return;
+            var k = f.texto ? chaveFala(f.texto) : f.chave;
+            if (k) mapa[k] = f.arquivo;
+          });
+          if (m && m.arquivos && !Array.isArray(m.arquivos)) Object.keys(m.arquivos).forEach(function (k) { mapa[k] = m.arquivos[k]; });
+          Voz.mapa = mapa; Voz.nGravadas = Object.keys(mapa).length;
+          Voz.disponivel = Voz.sintese || Voz.nGravadas > 0;
+          return mapa;
+        });
+      return Voz.carregando;
+    },
+    usarGravada: function () { return Voz.nGravadas > 0 && E.config.vozModo !== 'aparelho'; },
+    /* baixa o MP3 (pelo service worker, que guarda a cópia) e devolve um endereço blob: tocar de blob evita
+       os pedidos parciais (Range) que o Safari faz e que a cópia do service worker não atende */
+    baixar: function (arq) {
+      if (!Voz.urls[arq]) {
+        Voz.urls[arq] = fetch(/^audio\//.test(arq) ? arq : 'audio/' + arq).then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
+          .then(function (b) { return URL.createObjectURL(b); })
+          .catch(function () { delete Voz.urls[arq]; return null; });
+      }
+      return Voz.urls[arq];
+    },
+    elemento: function () {
+      if (!Voz.el) try { Voz.el = new window.Audio(); Voz.el.preload = 'auto'; Voz.el.volume = 1; } catch (e) { Voz.el = null; }
+      return Voz.el;
+    },
+    /* chamar dentro do toque que começa (ou retoma) a prática */
+    liberar: function () {
+      Voz.carregar();
+      var el = Voz.elemento();
+      if (!el || !SILENCIO || Voz.atual || !el.paused) return;
+      try { el.src = SILENCIO; var pr = el.play(); if (pr && pr.catch) pr.catch(function () { }); } catch (e) { }
+    },
+    /* partes: lista de frases (ou uma frase), tocadas em sequência */
+    falar: function (partes) {
+      partes = (typeof partes === 'string' ? [partes] : partes || []).map(function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+      if (!E.config.voz || !partes.length) return;
+      Voz.calar();
+      var g = Voz.ger;
+      var seguir = function () {
+        if (g !== Voz.ger) return;
+        if (!Voz.usarGravada() || !Voz.elemento()) { Voz.sintetizar(partes.join(' '), g, null); return; }
+        Voz.fila = partes.map(function (t) {
+          var a = Voz.mapa[chaveFala(t)];
+          return { texto: t, arquivo: a || null, blob: a ? Voz.baixar(a) : null, url: null, iniciado: false };
+        });
+        Voz.proxima(g);
+      };
+      if (Voz.mapa) seguir(); else Voz.carregar().then(seguir);
+    },
+    proxima: function (g) {
+      if (g !== Voz.ger || Voz.pausada) return;
+      var item = Voz.fila.shift();
+      Voz.atual = item || null;
+      if (!item) return;
+      if (!item.blob) {
+        /* partes sem gravação seguidas viram uma fala só da voz do aparelho */
+        var ts = [item.texto];
+        while (Voz.fila.length && !Voz.fila[0].blob) ts.push(Voz.fila.shift().texto);
+        item.iniciado = true; item.sintetica = true;
+        Voz.sintetizar(ts.join(' '), g, function () { Voz.depois(g); });
+        return;
+      }
+      Voz.tocar(item, g);
+    },
+    tocar: function (item, g) {
+      item.blob.then(function (url) {
+        if (g !== Voz.ger || Voz.atual !== item) return;
+        var falhou = function () {
+          if (g !== Voz.ger || item.sintetica) return;
+          item.sintetica = true; item.iniciado = true;
+          Voz.sintetizar(item.texto, g, function () { Voz.depois(g); });
+        };
+        if (!url) { if (!Voz.pausada) falhou(); else item.blob = null; return; }
+        item.url = url;
+        if (Voz.pausada) return;
+        var el = Voz.elemento();
+        el.onended = function () { if (g === Voz.ger) Voz.depois(g); };
+        el.onerror = falhou;
+        item.iniciado = true;
+        el.src = url;
+        var pr = el.play();
+        if (pr && pr.catch) pr.catch(function (e) { if (!Voz.pausada && !(e && e.name === 'AbortError')) falhou(); });
+      });
+    },
+    depois: function (g) {
+      if (g !== Voz.ger) return;
+      Voz.atual = null;
+      Voz.espera = setTimeout(function () { Voz.proxima(g); }, 250);
+    },
+    /* fim: chamado quando a fala termina (ou por um limite de tempo, se o aparelho não avisar o fim) */
+    sintetizar: function (t, g, fim) {
+      if (!Voz.sintese) { if (fim) fim(); return; }
       try {
         speechSynthesis.cancel();
         var u = new SpeechSynthesisUtterance(t);
         u.lang = 'pt-BR'; u.rate = 0.92; u.pitch = 1;
         if (Voz.voz) u.voice = Voz.voz;
+        if (fim) {
+          var feito = false;
+          var ok = function () { if (feito) return; feito = true; clearTimeout(Voz.limite); if (g === Voz.ger && !Voz.pausada) fim(); };
+          u.onend = ok; u.onerror = ok;
+          Voz.limite = setTimeout(ok, 2500 + t.split(' ').length * 650);
+        }
         speechSynthesis.speak(u);
-      } catch (e) { /* sem voz */ }
+      } catch (e) { if (fim) fim(); }
     },
-    calar: function () { if (Voz.disponivel) try { speechSynthesis.cancel(); } catch (e) { } }
+    limparTempos: function () {
+      if (Voz.espera) { clearTimeout(Voz.espera); Voz.espera = null; }
+      if (Voz.limite) { clearTimeout(Voz.limite); Voz.limite = null; }
+    },
+    /* pausa da prática: a gravação para onde está; a voz do aparelho é cortada e, ao retomar, segue da parte seguinte */
+    pausar: function () {
+      Voz.pausada = true;
+      Voz.limparTempos();
+      if (Voz.el && !Voz.el.paused) try { Voz.el.pause(); } catch (e) { }
+      if (Voz.sintese) try { speechSynthesis.cancel(); } catch (e) { }
+    },
+    retomar: function () {
+      if (!Voz.pausada) return;
+      Voz.pausada = false;
+      var g = Voz.ger, it = Voz.atual, el = Voz.el;
+      if (!it) { Voz.proxima(g); return; }
+      if (it.sintetica) { Voz.depois(g); return; }
+      if (it.iniciado && el && it.url && el.src === it.url && !el.ended) { var pr = el.play(); if (pr && pr.catch) pr.catch(function () { Voz.depois(g); }); return; }
+      if (it.blob) Voz.tocar(it, g); else Voz.depois(g);
+    },
+    calar: function () {
+      Voz.ger++; Voz.fila = []; Voz.atual = null; Voz.pausada = false;
+      Voz.limparTempos();
+      if (Voz.el) { Voz.el.onended = null; Voz.el.onerror = null; try { Voz.el.pause(); } catch (e) { } }
+      if (Voz.sintese) try { speechSynthesis.cancel(); } catch (e) { }
+    }
   };
-  if (Voz.disponivel) { Voz.escolher(); speechSynthesis.onvoiceschanged = Voz.escolher; }
+  if (Voz.sintese) { Voz.escolher(); speechSynthesis.onvoiceschanged = Voz.escolher; }
   var Tela = {
     trava: null,
     manter: function () {
@@ -411,7 +576,7 @@
       (E.config.instalarDepois !== hoje() ? cartaoInstalar(true) : '') +
       '<div class="cartao"><p>' + h(t.abertura) + '</p><ol class="lista" type="a">' + t.itens.map(function (i) { return '<li>' + h(i) + '</li>'; }).join('') + '</ol>' +
       '<p>' + h(P.limites.nao_substitui) + '</p>' +
-      '<div class="aviso">Seus dados ficam só neste aparelho. O aplicativo não tem servidor, não pede cadastro e não envia nada pela internet. Para guardar uma cópia ou levar ao profissional, use a exportação e o relatório em PDF.</div>' +
+      '<div class="aviso">Seus dados ficam só neste aparelho. O aplicativo não tem servidor, não pede cadastro e não envia nada sozinho: se você quiser compartilhar, é você quem manda. Para guardar uma cópia ou levar ao profissional, use a exportação e o relatório em PDF.</div>' +
       '<label class="marcar"><input type="checkbox" id="aceite"> <span>Li e estou ciente.</span></label>' +
       '<button class="btn largo" data-acao="aceitar-termo">Aceitar e continuar</button>' +
       '<p class="mudo" style="margin-top:.8rem">' + h(t.instrucao) + ' <a href="/mindfulness-protocolo.html#termo">Ler o termo no manual</a>.</p></div>' +
@@ -775,7 +940,7 @@
     out += '<h3>Opções da sessão</h3><label class="marcar"><input type="checkbox" id="op-blocos"' + (est || o.blocos ? ' checked' : '') + '> <span>' + (est ? 'Ramo ATENÇÃO ESTENDIDA: prática em blocos de 5 min, 3 vezes ao dia.' : h(P.dose.blocos.texto)) + '</span></label>' +
       (est ? '' : '<select id="op-bloco-min">' + [5, 6, 7, 8].map(function (n) { return '<option' + ((o.blocoMin || 5) === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select><p class="mudo">Minutos por bloco.</p>') +
       '<label class="marcar"><input type="checkbox" id="op-som"' + (E.config.som ? ' checked' : '') + '> <span>Aviso sonoro suave na troca de passo</span></label>' +
-      (Voz.disponivel ? '<label class="marcar"><input type="checkbox" id="op-voz"' + (E.config.voz ? ' checked' : '') + '> <span>Ler cada passo em voz alta (recomendado para praticar de olhos fechados)</span></label>' : '') +
+      (Voz.nGravadas ? opcaoVoz() : Voz.disponivel ? '<label class="marcar"><input type="checkbox" id="op-voz"' + (E.config.voz ? ' checked' : '') + '> <span>Ler cada passo em voz alta (recomendado para praticar de olhos fechados)</span></label>' : '') +
       '<h3>Passo a passo</h3><p class="mudo">Durante a prática, o aplicativo mostra' + (Voz.disponivel ? ' e lê' : '') + ' o que fazer em cada passo. Toque em um passo para ver antes.</p><ol class="lista passos-previa">' + ro.passos.map(function (x) {
         var tx = cap(x.texto || '') + (x.detalhe ? ' ' + x.detalhe : '');
         var cab = '<b>' + h(x.nome) + '</b> (' + R.mmss(x.duracao_s) + ')';
@@ -787,6 +952,13 @@
     return out;
   };
 
+  /* com falas gravadas publicadas: Voz do Pedro (padrão), Voz do aparelho ou Sem voz. Quem tinha desligado a voz continua sem voz. */
+  function opcaoVoz() {
+    var atual = !E.config.voz ? 'nenhuma' : Voz.usarGravada() ? 'gravada' : 'aparelho';
+    var ops = [['gravada', 'Voz do Pedro (gravada)']].concat(Voz.sintese ? [['aparelho', 'Voz do aparelho']] : [], [['nenhuma', 'Sem voz']]);
+    return '<label class="campo" for="op-voz">Voz que lê cada passo (recomendado para praticar de olhos fechados)</label><select id="op-voz">' +
+      ops.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === atual ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>';
+  }
   function lerOpcoesSessao() {
     var o = TMP.op || {};
     var g = function (id) { return document.getElementById(id); };
@@ -797,7 +969,9 @@
     if (g('op-blocos')) o.blocos = g('op-blocos').checked;
     if (g('op-bloco-min')) o.blocoMin = parseInt(g('op-bloco-min').value, 10);
     if (g('op-som')) E.config.som = g('op-som').checked;
-    if (g('op-voz')) E.config.voz = g('op-voz').checked;
+    var ov = g('op-voz');
+    if (ov && ov.tagName === 'SELECT') { E.config.voz = ov.value !== 'nenhuma'; if (ov.value !== 'nenhuma') E.config.vozModo = ov.value; }
+    else if (ov) E.config.voz = ov.checked;
     TMP.op = o;
     return o;
   }
@@ -872,20 +1046,28 @@
     render();
     Voz.falar(falaPasso(p));
   }
-  function falaPasso(p) { return p.nome + '. ' + textoPasso(p) + (p.falar_detalhe && p.detalhe ? ' ' + p.detalhe : ''); }
-  function textoPasso(p) {
-    var t = p.texto || '';
+  /* O que a voz diz no passo, em PARTES (cada parte é uma gravação). Os cortes são os mesmos de
+     C:\videos\tools\voz\falas_app.js: 1) nome + texto do passo (ou a frase da condição não liberada);
+     2) a frase de condicao_extra; 3) "Hoje: <escolha ou âncora>."; 4) o detalhe, quando p.falar_detalhe. */
+  function falaPasso(p) {
+    var ps = partesPasso(p), base = ps.shift();
+    return [base ? p.nome + '. ' + base : p.nome + '.'].concat(ps, p.falar_detalhe && p.detalhe ? [p.detalhe] : []);
+  }
+  function partesPasso(p) {
+    var t = p.texto || '', ps;
     if (p.condicao && S.condicao[p.id] === false) {
       t = (S.dia < p.condicao.dia_min ? 'Hoje é o dia ' + S.dia + ' de prática. A aproximação começa no dia ' + p.condicao.dia_min + ': neste minuto, continue na âncora externa.' : 'Sua nota está acima de ' + p.condicao.nota_max + ': neste minuto, continue na âncora externa.');
     }
+    ps = [cap(String(t).trim())];
     if (p.condicao_extra) {
       var mx = maxNotas();
-      t += mx !== null && mx <= p.condicao_extra.nota_max_toda_pratica ? ' ' + p.condicao_extra.texto : ' Hoje tronco e rosto ficam de fora: ' + (mx === null ? 'registre a nota para avaliar.' : 'a nota passou de ' + p.condicao_extra.nota_max_toda_pratica + ' nesta prática.');
+      ps.push(mx !== null && mx <= p.condicao_extra.nota_max_toda_pratica ? cap(p.condicao_extra.texto) : 'Hoje tronco e rosto ficam de fora: ' + (mx === null ? 'registre a nota para avaliar.' : 'a nota passou de ' + p.condicao_extra.nota_max_toda_pratica + ' nesta prática.'));
     }
-    if (p.id === 'bloco' && S.op.escolha) t += ' Hoje: ' + S.op.escolha + '.';
-    if (p.id === 'ancora' && S.op.ancora && !p.ancora_aplicada) t += ' Hoje: ' + S.op.ancora + '.';
-    return cap(t);
+    if (p.id === 'bloco' && S.op.escolha) ps.push('Hoje: ' + S.op.escolha + '.');
+    if (p.id === 'ancora' && S.op.ancora && !p.ancora_aplicada) ps.push('Hoje: ' + S.op.ancora + '.');
+    return ps;
   }
+  function textoPasso(p) { return partesPasso(p).filter(Boolean).join(' '); }
   function maxNotas() {
     var v = [S.antes].concat(S.notas.map(function (n) { return n.v; })).filter(function (x) { return typeof x === 'number'; });
     return v.length ? Math.max.apply(null, v) : null;
@@ -1874,6 +2056,7 @@
   ACOES['iniciar-passos'] = function () {
     if (S.antes === null) return;
     Audio.garantir();
+    Voz.liberar();
     S.fase = 'rodando'; S.ultimo = Date.now();
     rodar();
     var p = S.ro.passos[S.passo];
@@ -1882,7 +2065,9 @@
     Voz.falar(falaPasso(p));
   };
   ACOES.pausar = function () {
-    if (S.rodando) pausar(); else { Audio.garantir(); rodar(); }
+    /* pausar a prática pausa a fala; continuar retoma de onde parou, sem repetir a fala inteira */
+    if (S.rodando) { S.rodando = false; if (timer) clearInterval(timer); timer = null; Voz.pausar(); }
+    else { Audio.garantir(); Voz.liberar(); rodar(); Voz.retomar(); }
     render();
   };
   ACOES['proximo-passo'] = function () {
@@ -2133,11 +2318,14 @@
     if (!E.config.vozRevisada) { E.config.voz = true; E.config.vozRevisada = true; salvar(); }
     if (E.termo) pedirPersistencia();
     render();
+    Voz.carregar().then(function () { if (Voz.nGravadas && document.getElementById('op-voz')) render(); });
   }).catch(function (e) {
     $app.innerHTML = '<div class="cartao"><h1>Não foi possível abrir o aplicativo</h1><p>Abra esta página uma vez com internet para que ela funcione depois sem conexão.</p><p class="mudo">' + h(e.message) + '</p></div>';
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
   }
-  window.__mindfulness = { estado: function () { return E; }, regras: R, velocidade: function (v) { VEL = v; } };
+  window.__mindfulness = { estado: function () { return E; }, regras: R, velocidade: function (v) { VEL = v; }, voz: Voz, chaveFala: chaveFala,
+    /* para testes: as partes que a voz diz no passo p, com um estado de sessão s ({dia, op, condicao, antes, notas}) */
+    falaPasso: function (p, s) { var velho = S; S = s; try { return falaPasso(p); } finally { S = velho; } } };
 })();
