@@ -257,12 +257,30 @@
     if (ro.igual_a) { usaTextoTrauma = !!ro.usa_texto_trauma; ro = S.roteiros[ro.igual_a]; }
     var tipoFinal = semanaRoteiro !== semana ? 'ANCORAS' : tipo;
 
+    /* Semana 1: a âncora escolhida define o texto dos passos (o que fazer, e não a lista de opções). */
+    var ga = null;
+    if (semanaRoteiro === 1) {
+      ga = R.guiaAncora(P, op.ancora || (R.ancoraDoDia(P, op.dia) || {}).ancora) || R.guiaAncora(P, 'som');
+    }
+    var retornoA = ga ? P.semanas[0].ancoras_guia.retorno : '';
+
     var passos = [];
     if (semanaRoteiro === 1 && op.curta && S.versao_curta) {
-      passos.push({ id: 'curta', nome: 'Sessão encurtada', duracao_s: S.versao_curta.duracao_s, texto: S.versao_curta.texto });
+      passos.push(ga
+        ? { id: 'curta', nome: 'Sessão encurtada: ' + ga.nome.toLowerCase(), duracao_s: S.versao_curta.duracao_s, texto: 'Sessão de 5 minutos, de olhos abertos. ' + ga.foco + ' ' + retornoA, ancora_aplicada: true }
+        : { id: 'curta', nome: 'Sessão encurtada', duracao_s: S.versao_curta.duracao_s, texto: S.versao_curta.texto });
     } else {
       ro.passos.forEach(function (p0) {
         var p = copia(p0);
+        if (ga) {
+          if (p.id === 'postura' && ga.postura) p.texto = ga.postura;
+          if (p.id === 'ancora') { p.nome = 'Âncora de hoje: ' + ga.nome.toLowerCase(); p.texto = ga.hoje + ' ' + ga.foco; p.ancora_aplicada = true; }
+          if (p.id === 'sustentacao') p.texto = ga.sustentacao;
+        }
+        if (p.id === 'bloco' && op.escolha) {
+          var cf = R.comoFazerBloco(P, op.escolha, tipo);
+          if (cf) { p.detalhe = cf; p.falar_detalhe = true; }
+        }
         if (usaTextoTrauma && p.texto_trauma) p.texto = p.texto_trauma;
         delete p.texto_trauma;
         if (p.variantes) {
@@ -295,6 +313,7 @@
       aviso: ro.aviso || '',
       notas: ro.notas || [],
       avisos: avisos,
+      ancora: ga ? ga.ancora : null,
       padrao: tipoFinal === 'TRAUMA' && ro.padrao_respiracao ? ro.padrao_respiracao : (op.padrao || null),
       passos: passos,
       total_s: total
@@ -305,6 +324,44 @@
   R.ancoraDoDia = function (P, dia) {
     var it = P.semanas[0].ancoras_por_dia.itens.filter(function (x) { return x.dias.indexOf(dia) >= 0; })[0];
     return it || null;
+  };
+
+  /* Orientações da âncora (Semana 1): o que fazer com a âncora escolhida. */
+  R.guiasAncora = function (P) {
+    var g = P.semanas[0].ancoras_guia;
+    return g && g.itens ? g.itens : [];
+  };
+  R.guiaAncora = function (P, ancora) {
+    return R.guiasAncora(P).filter(function (x) { return x.ancora === ancora; })[0] || null;
+  };
+
+  /* Semana 8, bloco à escolha: lembra como fazer a habilidade escolhida,
+     com o texto dos passos da semana em que ela foi treinada (no ramo da pessoa). */
+  var FONTE_BLOCO = {
+    'atenção focada': { s: 3, PADRAO: ['nucleo'], TRAUMA: ['ancora_externa'] },
+    'desfusão': { s: 4, PADRAO: ['tela'], TRAUMA: ['papel'] },
+    'escaneamento corporal': { s: 5, PADRAO: ['escaneamento'], TRAUMA: ['escaneamento'] },
+    'monitoramento aberto': { s: 5, PADRAO: ['camada1', 'camada2', 'camada3', 'camada4'], TRAUMA: ['camada1', 'camada2', 'camada3'] },
+    'surfar a emoção': { s: 6, PADRAO: ['escolha', 'fase1', 'fase2', 'fase3', 'fase4'], TRAUMA: ['escolha', 'fase1', 'fase2', 'fase3', 'fase4'] },
+    'valores': { s: 7, PADRAO: ['meditacao'], TRAUMA: ['meditacao'] }
+  };
+  R.comoFazerBloco = function (P, escolha, tipo) {
+    var f = FONTE_BLOCO[escolha];
+    if (!f) return '';
+    var sem = P.semanas[f.s - 1], t = tipo === 'TRAUMA' ? 'TRAUMA' : 'PADRAO';
+    var ro = sem.roteiros[t] || sem.roteiros.PADRAO;
+    if (ro.igual_a) ro = sem.roteiros[ro.igual_a];
+    var frases = [];
+    if (ro.material) frases.push(ro.material);
+    (f[t] || []).forEach(function (id) {
+      var p = (ro.passos || []).filter(function (x) { return x.id === id; })[0];
+      var tx = p && p.texto ? String(p.texto).trim() : '';
+      if (!tx) return;
+      tx = tx.charAt(0).toUpperCase() + tx.slice(1);
+      if (!/[.!?"]$/.test(tx)) tx += '.';
+      frases.push(tx);
+    });
+    return frases.length ? 'Como fazer (' + escolha + ', como na Semana ' + f.s + '): ' + frases.join(' ') : '';
   };
 
   /* ---------- avanço de semana ---------- */
