@@ -737,33 +737,50 @@
     if (ro.introducao) out += '<p>' + h(ro.introducao) + '</p>';
     if (ro.material) out += '<div class="aviso">' + h(ro.material) + '</div>';
     if (ro.semanaRoteiro === 1) {
-      var ad = R.ancoraDoDia(P, dia);
-      out += '<p><b>' + h(P.semanas[0].ancoras_por_dia.titulo) + ':</b> ' + h(ad ? ad.texto : '') + '</p><label class="campo" for="op-ancora">Âncora de hoje</label><select id="op-ancora" data-acao-mudar="op">' +
-        ['som', 'visão', 'tato externo'].map(function (a) { var sel = (o.ancora || (ad && ad.ancora)) === a; return '<option' + (sel ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select>' +
-        '<label class="marcar"><input type="checkbox" id="op-curta" data-acao-mudar="op"' + (o.curta ? ' checked' : '') + '> <span>Sessão encurtada de 5 min. ' + h(P.semanas[0].dificuldades[0].situacao) + ': ' + h(P.semanas[0].dificuldades[0].orientacao) + '</span></label>';
+      var ad = R.ancoraDoDia(P, dia), guias = R.guiasAncora(P), atualA = o.ancora || ro.ancora || (ad && ad.ancora);
+      out += '<h3>Âncora de hoje</h3>';
+      if (guias.length) {
+        out += '<p>' + h(P.semanas[0].ancoras_guia.o_que_e) + '</p><p class="mudo">' + h(P.semanas[0].ancoras_por_dia.titulo) + '. ' + h(ad ? ad.texto : '') + ' Toque em uma para escolher:</p>' +
+          '<div class="opcoes ancoras" role="radiogroup" aria-label="Âncora de hoje">' + guias.map(function (g) {
+            var sel = atualA === g.ancora;
+            return '<button type="button" class="opcao' + (sel ? ' sel' : '') + '" role="radio" aria-checked="' + sel + '" data-acao="escolher-ancora" data-a="' + h(g.ancora) + '">' +
+              '<b>' + h(g.nome) + '</b>' + (ad && ad.ancora === g.ancora ? ' <span class="sugerida">sugerida hoje</span>' : '') +
+              '<small>' + h(g.resumo) + '</small>' + (sel ? '<small class="preparo">' + h(g.preparo) + '</small>' : '') + '</button>';
+          }).join('') + '</div>';
+      } else {
+        out += '<p><b>' + h(P.semanas[0].ancoras_por_dia.titulo) + ':</b> ' + h(ad ? ad.texto : '') + '</p><select id="op-ancora" aria-label="Âncora de hoje" data-acao-mudar="op">' +
+          ['som', 'visão', 'tato externo'].map(function (a) { return '<option' + (atualA === a ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select>';
+      }
+      out += '<label class="marcar"><input type="checkbox" id="op-curta" data-acao-mudar="op"' + (o.curta ? ' checked' : '') + '> <span>Sessão encurtada de 5 min. ' + h(P.semanas[0].dificuldades[0].situacao) + ': ' + h(P.semanas[0].dificuldades[0].orientacao) + '</span></label>';
     }
     if (ro.semanaRoteiro === 2) {
       var pd = P.semanas[1].padroes;
       var opcoesPadrao = ro.tipo === 'TRAUMA' ? ['4-6', '6-6'] : ['5-5', '4-6', '6-6'];
       out += '<p>' + h(pd.texto) + '</p><p class="mudo">' + h(pd.qual_escolher) + '</p><p class="mudo">' + h(pd.devagar_nao_e_fundo) + '</p>' +
         '<label class="campo" for="op-padrao">Padrão de respiração</label><select id="op-padrao" data-acao-mudar="op">' +
-        opcoesPadrao.map(function (x) { return '<option' + (op.padrao === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>';
+        opcoesPadrao.map(function (x) { var d = padraoDe(x); return '<option value="' + x + '"' + (op.padrao === x ? ' selected' : '') + '>' + x + ': inspirar ' + d.inspirar_s + ' s, expirar ' + d.expirar_s + ' s</option>'; }).join('') + '</select>';
       if (ro.tipo !== 'TRAUMA') out += '<label class="marcar"><input type="checkbox" id="op-curta" data-acao-mudar="op"' + (o.curta ? ' checked' : '') + '> <span>Manutenção de 8 min (histórico de pânico ou sensação de falta de ar).</span></label>';
     }
     if (ro.semanaRoteiro === 8) {
       var esc = sem.roteiros.PADRAO.passos[1].escolha;
       out += '<label class="campo" for="op-escolha">Bloco à escolha de hoje</label><select id="op-escolha" data-acao-mudar="op">' + esc.map(function (x) { return '<option' + (o.escolha === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>';
+      var cfb = R.comoFazerBloco(P, o.escolha || esc[0], R.tipoRoteiro(E, p));
+      if (cfb) out += '<p class="mudo">' + h(cfb) + '</p>';
     }
     if (ro.semanaRoteiro === 7 && !E.semana7.escolhidos.length) out += '<div class="aviso">Você ainda não escolheu os domínios no Mapa de Domínios. <a href="#semana7">Preencher agora</a></div>';
     if (!(E.ramo && E.ramo.trauma) && [2, 3, 4, 5, 6].indexOf(p.semana) >= 0 && ro.tipo !== 'ANCORAS') {
       out += '<label class="marcar"><input type="checkbox" data-acao="usar-trauma"' + (p.usarRoteiroTrauma ? ' checked' : '') + '> <span>Usar o roteiro trauma-informado nesta semana' + (sem.roteiros.PADRAO.aviso ? '. ' + h(sem.roteiros.PADRAO.aviso) : '') + '</span></label>';
     }
     var est = E.ramo && E.ramo.estendida;
-    out += '<h3>Como fazer</h3><label class="marcar"><input type="checkbox" id="op-blocos"' + (est || o.blocos ? ' checked' : '') + '> <span>' + (est ? 'Ramo ATENÇÃO ESTENDIDA: prática em blocos de 5 min, 3 vezes ao dia.' : h(P.dose.blocos.texto)) + '</span></label>' +
+    out += '<h3>Opções da sessão</h3><label class="marcar"><input type="checkbox" id="op-blocos"' + (est || o.blocos ? ' checked' : '') + '> <span>' + (est ? 'Ramo ATENÇÃO ESTENDIDA: prática em blocos de 5 min, 3 vezes ao dia.' : h(P.dose.blocos.texto)) + '</span></label>' +
       (est ? '' : '<select id="op-bloco-min">' + [5, 6, 7, 8].map(function (n) { return '<option' + ((o.blocoMin || 5) === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select><p class="mudo">Minutos por bloco.</p>') +
       '<label class="marcar"><input type="checkbox" id="op-som"' + (E.config.som ? ' checked' : '') + '> <span>Aviso sonoro suave na troca de passo</span></label>' +
       (Voz.disponivel ? '<label class="marcar"><input type="checkbox" id="op-voz"' + (E.config.voz ? ' checked' : '') + '> <span>Ler cada passo em voz alta (recomendado para praticar de olhos fechados)</span></label>' : '') +
-      '<h3>Passos</h3><ol class="lista">' + ro.passos.map(function (x) { return '<li><b>' + h(x.nome) + '</b> (' + R.mmss(x.duracao_s) + ')</li>'; }).join('') + '</ol>' +
+      '<h3>Passo a passo</h3><p class="mudo">Durante a prática, o aplicativo mostra' + (Voz.disponivel ? ' e lê' : '') + ' o que fazer em cada passo. Toque em um passo para ver antes.</p><ol class="lista passos-previa">' + ro.passos.map(function (x) {
+        var tx = cap(x.texto || '') + (x.detalhe ? ' ' + x.detalhe : '');
+        var cab = '<b>' + h(x.nome) + '</b> (' + R.mmss(x.duracao_s) + ')';
+        return '<li>' + (tx ? '<details><summary>' + cab + '</summary><p>' + h(tx) + '</p></details>' : cab) + '</li>';
+      }).join('') + '</ol>' +
       (ro.aviso ? '<p class="mudo">' + h(ro.aviso) + '</p>' : '') +
       '<button class="btn largo" data-acao="comecar-sessao"' + (mh >= t ? ' disabled' : '') + '>Começar</button></div>';
     TMP.roPrevia = { ro: ro, op: op, dia: dia };
@@ -853,8 +870,9 @@
     }
     S.fase = 'rodando';
     render();
-    Voz.falar(p.nome + '. ' + textoPasso(p));
+    Voz.falar(falaPasso(p));
   }
+  function falaPasso(p) { return p.nome + '. ' + textoPasso(p) + (p.falar_detalhe && p.detalhe ? ' ' + p.detalhe : ''); }
   function textoPasso(p) {
     var t = p.texto || '';
     if (p.condicao && S.condicao[p.id] === false) {
@@ -865,7 +883,7 @@
       t += mx !== null && mx <= p.condicao_extra.nota_max_toda_pratica ? ' ' + p.condicao_extra.texto : ' Hoje tronco e rosto ficam de fora: ' + (mx === null ? 'registre a nota para avaliar.' : 'a nota passou de ' + p.condicao_extra.nota_max_toda_pratica + ' nesta prática.');
     }
     if (p.id === 'bloco' && S.op.escolha) t += ' Hoje: ' + S.op.escolha + '.';
-    if (p.id === 'ancora' && S.op.ancora) t += ' Hoje: ' + S.op.ancora + '.';
+    if (p.id === 'ancora' && S.op.ancora && !p.ancora_aplicada) t += ' Hoje: ' + S.op.ancora + '.';
     return cap(t);
   }
   function maxNotas() {
@@ -913,7 +931,7 @@
         '<p class="passo-nome">' + h(p.nome) + '</p><p class="tempo" id="tempo-passo">' + R.mmss(p.duracao_s - S.decorrido) + '</p><p class="mudo" id="tempo-total"></p>' +
         (guia ? '<div id="guia"></div><p class="mudo">Padrão ' + h(ro.padrao || S.op.padrao || '4-6') + '. Nunca prenda o ar.</p>' : '') +
         (p.guia_respiracao === 'opcional' ? '<button class="btn alt pequeno" data-acao="alternar-guia">' + (S.mostrarGuia ? 'Esconder o guia visual' : 'Mostrar o guia visual') + '</button>' : '') +
-        '<p class="passo-texto">' + h(textoPasso(p)) + '</p>' +
+        '<p class="rotulo-fazer">O que fazer agora</p><p class="passo-texto">' + h(textoPasso(p)) + '</p>' +
         (p.detalhe ? '<div class="detalhe">' + h(p.detalhe) + '</div>' : '') + painel +
         (ro.notas.length && S.passo === 0 ? '<div class="detalhe">' + ro.notas.map(h).join('<br>') + '</div>' : '') +
         (S.passo === 0 ? '<p class="mudo dica-tela">Deixe o aplicativo aberto: se o celular bloquear a tela, o guia, a voz e o sino param. ' + (E.config.voz ? 'A voz lê cada passo, então você pode fechar os olhos.' : 'Ligue a leitura em voz alta para praticar de olhos fechados.') + '</p>' : '') +
@@ -1317,6 +1335,7 @@
         '<ol class="lista">' + ro.passos.map(function (p) { return '<li><b>' + h(p.nome) + ' (' + R.mmss(p.duracao_s) + '):</b> ' + h(p.texto || '') + (p.detalhe ? '<br><small>' + h(p.detalhe) + '</small>' : '') + '</li>'; }).join('') + '</ol>' +
         (ro.aviso ? '<p class="mudo">' + h(ro.aviso) + '</p>' : '') + (ro.regra ? '<p class="mudo">' + h(ro.regra.texto) + '</p>' : '') + (ro.notas || []).map(function (t) { return '<p class="mudo">' + h(t) + '</p>'; }).join('');
     });
+    if (s.ancoras_guia) out += '<h3>O que fazer com cada âncora</h3><p>' + h(s.ancoras_guia.o_que_e) + '</p><ul class="lista">' + s.ancoras_guia.itens.map(function (g) { return '<li><b>' + h(g.nome) + ':</b> ' + h(g.foco) + ' ' + h(g.preparo) + '</li>'; }).join('') + '</ul>';
     if (s.ancoras_por_dia) out += '<h3>' + h(s.ancoras_por_dia.titulo) + '</h3>' + listaTextos(s.ancoras_por_dia.itens.map(function (i) { return i.texto; }));
     if (s.regular_ou_fugir) out += '<h3>' + h(s.regular_ou_fugir.titulo) + '</h3><p>' + h(s.regular_ou_fugir.texto) + '</p><p>' + h(s.regular_ou_fugir.ferramenta) + '</p><p>' + h(s.regular_ou_fugir.fuga) + '</p><p>' + h(s.regular_ou_fugir.depois) + '</p>';
     if (s.frases_desfusao) out += '<h3>' + h(s.frases_desfusao.titulo) + '</h3>' + listaTextos(s.frases_desfusao.itens);
@@ -1785,12 +1804,14 @@
     salvar(); render();
   };
   ACOES.op = function () { lerOpcoesSessao(); salvar(); render(); };
-  ACOES['usar-trauma'] = function (el) { passagem().usarRoteiroTrauma = el.checked; salvar(); render(); };
+  ACOES['escolher-ancora'] = function (el) { lerOpcoesSessao(); TMP.op.ancora = el.dataset.a; render(); };
+  ACOES['usar-trauma'] =function (el) { passagem().usarRoteiroTrauma = el.checked; salvar(); render(); };
   ACOES['comecar-sessao'] = function () {
     lerOpcoesSessao();
     var pv = TMP.roPrevia, p = passagem();
     var ro = R.montarRoteiro(P, E, { semana: p.semana, dia: pv.dia, padrao: TMP.op.padrao || pv.op.padrao, curta: TMP.op.curta, ancora: TMP.op.ancora, escolha: TMP.op.escolha || (p.semana === 8 ? P.semanas[7].roteiros.PADRAO.passos[1].escolha[0] : undefined) });
     var op = { semana: p.semana, dia: pv.dia, padrao: TMP.op.padrao || pv.op.padrao, ancora: TMP.op.ancora || (ro.semanaRoteiro === 1 ? (R.ancoraDoDia(P, pv.dia) || {}).ancora : undefined), escolha: TMP.op.escolha || (p.semana === 8 ? P.semanas[7].roteiros.PADRAO.passos[1].escolha[0] : undefined) };
+    if (ro.ancora) op.ancora = ro.ancora;
     if (op.ancora === 'a que trouxe mais estabilidade') op.ancora = 'som';
     iniciarSessao(ro, op);
   };
@@ -1843,7 +1864,7 @@
       if (v >= R.regraParar(P).pico_min) { S.picoInformado = v; encerrarPorRegra('pico'); return; }
       S.condicao[p.id] = v <= p.condicao.nota_max;
       S.fase = 'rodando'; rodar(); render();
-      Voz.falar(p.nome + '. ' + textoPasso(p));
+      Voz.falar(falaPasso(p));
       return;
     }
     if (nome === 'depois') { S.depois = v; marcar(); var b = document.querySelector('[data-acao="concluir-sessao"],[data-acao="salvar-bloco"]'); if (b) b.disabled = false; return; }
@@ -1858,7 +1879,7 @@
     var p = S.ro.passos[S.passo];
     if (p.condicao && S.condicao[p.id] === undefined) { entrarPasso(); return; }
     render();
-    Voz.falar(p.nome + '. ' + textoPasso(p));
+    Voz.falar(falaPasso(p));
   };
   ACOES.pausar = function () {
     if (S.rodando) pausar(); else { Audio.garantir(); rodar(); }
