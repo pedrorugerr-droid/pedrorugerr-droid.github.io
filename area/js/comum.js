@@ -23,6 +23,7 @@
 
   function traduzErro(e) {
     const m = (e && (e.message || e.error_description || e.msg)) || String(e || 'Erro desconhecido');
+    if (/error sending .*(e-?mail|link)/i.test(m)) return 'Não foi possível enviar o e-mail de acesso agora. A falha é no envio, não no seu endereço. Avise o profissional.';
     if (/rate limit|too many|security purposes/i.test(m)) return 'Muitos pedidos seguidos. Espere um minuto e tente de novo.';
     if (/not liberado|não está liberado|nada liberado|signups not allowed|hook/i.test(m)) return NADA_LIBERADO;
     if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos. Se ainda não definiu a senha, entre pelo link do e-mail.';
